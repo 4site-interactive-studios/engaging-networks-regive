@@ -44,6 +44,9 @@ export interface RegiveOptions {
   /** Base page ID to process the donation through */
   basePage?: string;
 
+  /** Set to false to receive supporter details from the host page instead of EN's chained session */
+  chain?: boolean;
+
   /** Enable digital wallet payment methods */
   digitalWallets?: boolean;
 

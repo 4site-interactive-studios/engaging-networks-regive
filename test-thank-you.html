@@ -11,8 +11,10 @@
       ==========================================================================
 
       Companion to test-page-1.html. This is the page that carries the <regive>
-      tag: Regive replaces the tag with an iframe pointing back at page 1 with a
-      ?chain parameter, then talks to that iframe over postMessage.
+      tag: Regive replaces the tag with an iframe pointing back at page 1,
+      normally with a ?chain parameter, then talks to that iframe over
+      postMessage. With chain="false", the iframe is unchained and this host
+      page answers Regive's "ready" message with supporter prefill.
 
       HOW TO RUN
         1. npm run build                     (creates dist/regive.js)
@@ -509,6 +511,7 @@
         "theme",
         "theme-rules",
         "confetti",
+        "chain",
         "gift-amount",
         "min-amount",
         "max-amount",
@@ -738,6 +741,38 @@
       };
       window.addEventListener("message", (event) => {
         if (!event.data || event.data.sender !== "regive") return;
+        if (
+          !isEmbedded &&
+          event.data.action === "ready" &&
+          harnessOn(harness.prefill) &&
+          event.source &&
+          Array.from(
+            document.querySelectorAll("iframe.regive-iframe")
+          ).some((iframe) => iframe.contentWindow === event.source)
+        ) {
+          let donor = {
+            "supporter.firstName": "Test",
+            "supporter.lastName": "Donor",
+            "supporter.emailAddress": "test.donor@example.org",
+            "supporter.postcode": "20005",
+          };
+          try {
+            donor = Object.assign(
+              donor,
+              JSON.parse(localStorage.getItem("regive-test-donor") || "{}")
+            );
+          } catch (e) {
+            // Keep the fallback donor.
+          }
+          event.source.postMessage(
+            {
+              sender: "regive",
+              action: "prefill",
+              value: donor,
+            },
+            event.origin
+          );
+        }
         const item = document.createElement("li");
         const time = new Date().toLocaleTimeString("en-US", { hour12: false });
         item.innerHTML =

@@ -20,6 +20,8 @@ const routes = [
   { pattern: /^\/regive\.js$/, file: "../../dist/regive.js", type: "text/javascript" },
   // Echoes a POST body back as HTML so tests can assert submitted form values
   { pattern: /^\/echo$/, echo: true },
+  // Unchained first page with empty supporter fields for host-page prefill
+  { pattern: /^\/page\/\d+\/chainfalse\/1$/, file: "fixtures/donate-1-chain-false.html" },
   // Select-based first donation pages - must come before the generic
   // first-page route
   { pattern: /^\/page\/\d+\/selects(?:bad)?\/1$/, file: "fixtures/donate-1-selects.html" },
@@ -85,6 +87,8 @@ const routes = [
   // Thank-you page with the <regive> tag in normal mode. /cardholder/2 embeds
   // the "CC" + card holder name page
   { pattern: /^\/page\/\d+\/(?:donate|cardholder)\/2$/, file: "fixtures/page-2.html" },
+  // Thank-you page using host-page supporter prefill instead of ?chain
+  { pattern: /^\/page\/\d+\/chainfalse\/2$/, file: "fixtures/page-2-chain-false.html" },
   // Thank-you page with the <regive source="original"> tag
   { pattern: /^\/page\/\d+\/original\/2$/, file: "fixtures/page-2-original.html" },
   // Thank-you page with the <regive hide-for-frequency="annual,monthly"> tag

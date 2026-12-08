@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Regive } from "../../src/lib/regive";
 import { RegiveOptions } from "../../src/lib/regive-options";
 
@@ -11,6 +11,11 @@ type RegiveInternals = {
   processAmounts(options: RegiveOptions): void;
   getTheme(options: RegiveOptions): string;
   loadOptionsFromUrl(): void;
+  applySupporterPrefill(value: unknown): boolean;
+  waitForSupporterPrefill(): void;
+  initializeEmbeddedFirstPage(): void;
+  sendMessageToParent(action: string, value?: unknown): void;
+  exit(): void;
   options: RegiveOptions | undefined;
 };
 
@@ -333,7 +338,151 @@ describe("loadOptionsFromUrl", () => {
     );
   });
 
+  it("parses chain=false and leaves chaining enabled by default", () => {
+    expect(optionsFrom("regive-chain=false").chain).toBe(false);
+    expect(optionsFrom("regive-chain=true").chain).toBe(true);
+    expect(optionsFrom("").chain).toBeUndefined();
+  });
+
   it("leaves lightbox-animate off by default", () => {
     expect(optionsFrom("regive-lightbox=true").lightboxAnimate).toBeUndefined();
+  });
+});
+
+describe("applySupporterPrefill", () => {
+  const donor = {
+    "supporter.firstName": "Ada",
+    "supporter.lastName": "Lovelace",
+    "supporter.emailAddress": "ada@example.org",
+    "supporter.address1": "12 Analytical Way",
+    "supporter.address2": "Flat 2",
+    "supporter.city": "London",
+    "supporter.region": "London",
+    "supporter.postcode": "N1 9GU",
+    "supporter.country": "GB",
+    "supporter.phoneNumber2": "+44 20 7946 0018",
+  };
+
+  beforeEach(() => {
+    const form = document.createElement("form");
+    form.className = "en__component";
+    [...Object.keys(donor), "supporter.creditCardHolderName"].forEach((name) => {
+      const input = document.createElement("input");
+      input.name = name;
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+  });
+
+  it("fills every allowed supporter field and ignores unlisted fields", () => {
+    expect(
+      regive.applySupporterPrefill({
+        ...donor,
+        "supporter.creditCardHolderName": "Not Allowed",
+        "transaction.paymenttype": "paypal",
+      })
+    ).toBe(true);
+
+    Object.entries(donor).forEach(([name, value]) => {
+      expect(
+        (document.getElementsByName(name)[0] as HTMLInputElement).value
+      ).toBe(value);
+    });
+    expect(
+      (
+        document.getElementsByName(
+          "supporter.creditCardHolderName"
+        )[0] as HTMLInputElement
+      ).value
+    ).toBe("");
+  });
+
+  it("rejects malformed payloads and ignores non-string field values", () => {
+    expect(regive.applySupporterPrefill(null)).toBe(false);
+    expect(regive.applySupporterPrefill("prefill")).toBe(false);
+    expect(regive.applySupporterPrefill([])).toBe(false);
+    expect(
+      regive.applySupporterPrefill({ "supporter.firstName": 42 })
+    ).toBe(true);
+    expect(
+      (
+        document.getElementsByName(
+          "supporter.firstName"
+        )[0] as HTMLInputElement
+      ).value
+    ).toBe("");
+  });
+});
+
+describe("waitForSupporterPrefill", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("announces ready and initializes once after a valid parent message", () => {
+    vi.useFakeTimers();
+    const initialize = vi.fn();
+    const sendMessage = vi.fn();
+    regive.initializeEmbeddedFirstPage = initialize;
+    regive.sendMessageToParent = sendMessage;
+    regive.applySupporterPrefill = vi.fn().mockReturnValue(true);
+
+    regive.waitForSupporterPrefill();
+    expect(sendMessage).toHaveBeenCalledWith("ready");
+    expect(initialize).not.toHaveBeenCalled();
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window.parent,
+        data: {
+          sender: "regive",
+          action: "prefill",
+          value: { "supporter.firstName": "Ada" },
+        },
+      })
+    );
+    expect(initialize).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10000);
+    expect(initialize).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores invalid messages and exits after 10 seconds without prefill", () => {
+    vi.useFakeTimers();
+    const initialize = vi.fn();
+    const exit = vi.fn();
+    regive.initializeEmbeddedFirstPage = initialize;
+    regive.sendMessageToParent = vi.fn();
+    regive.exit = exit;
+
+    regive.waitForSupporterPrefill();
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window.parent,
+        data: {
+          sender: "not-regive",
+          action: "prefill",
+          value: {},
+        },
+      })
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: null,
+        data: { sender: "regive", action: "prefill", value: {} },
+      })
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window.parent,
+        data: { sender: "regive", action: "prefill", value: null },
+      })
+    );
+
+    vi.advanceTimersByTime(9999);
+    expect(initialize).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(initialize).not.toHaveBeenCalled();
   });
 });
