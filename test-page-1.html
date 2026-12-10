@@ -505,9 +505,10 @@
         </select>
       </div>
 
-      <!-- Mandatory supporter fields. Regive refuses to render in the chained
-           iframe while any of these are empty (that is what EN's session
-           prefill normally fills in — the harness fakes it). -->
+      <!-- Mandatory supporter fields. Regive refuses to render in the embedded
+           iframe while any of these are empty. EN's session prefill normally
+           fills them in chained mode; the host page fills them with postMessage
+           when chain="false". -->
       <div class="en__component en__component--formblock">
         <div class="en__field en__field--text en__mandatory">
           <label class="en__field__label" for="firstName">First name</label>
@@ -1179,7 +1180,7 @@
           const field = form.querySelector(`[name="${name}"]`);
           if (field) field.value = donor[name] || "";
         });
-      } else if (!isChained) {
+      } else if (!isChained && !isEmbedded) {
         donorFields.forEach((name) => {
           const field = form.querySelector(`[name="${name}"]`);
           if (field) field.value = DONOR_FALLBACK[name];

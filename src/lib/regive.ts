@@ -18,6 +18,19 @@ const maxRegiveAmount = 100000;
 // Default gift used in test mode to preview dynamic asks when no real gift is
 // available (and no min-amount is set to preview the fallback state)
 const defaultTestGiftAmount = 50;
+const unchainedPrefillTimeout = 10000;
+const unchainedPrefillFields = [
+  "supporter.firstName",
+  "supporter.lastName",
+  "supporter.emailAddress",
+  "supporter.address1",
+  "supporter.address2",
+  "supporter.city",
+  "supporter.region",
+  "supporter.postcode",
+  "supporter.country",
+  "supporter.phoneNumber2",
+] as const;
 
 export class Regive {
   private readonly ENgrid = ENGrid;
@@ -146,43 +159,92 @@ export class Regive {
         this.exit();
         return;
       }
-      const paymentMethod =
-        this.options?.test && this.options?.testMethod
-          ? this.options?.testMethod
-          : this.detectPaymentMethod();
-      this.log("Detected payment method", "💳", paymentMethod);
-      // Must run before the required fields check: selecting the card payment
-      // type can reveal a mandatory card holder name that EN does not prefill
-      if (cardMethods.includes(paymentMethod)) {
-        this.restoreCardHolderName();
+      if (this.options?.chain === false) {
+        this.waitForSupporterPrefill();
+        return;
       }
-      if (
-        ((digitalWalletMethods.includes(paymentMethod) &&
-          this.options?.digitalWallets) ||
-          cardMethods.includes(paymentMethod)) &&
-        this.hasRequiredFields() &&
-        this.isChained
-      ) {
-        this.log(
-          "Conditions met to hide the donation form and add a banner",
-          "🟢"
-        );
-        this.ENgrid.setBodyData("embedded", "true");
-        this.hideAll();
-        this.addCustomBanner(paymentMethod);
-        if (this.isExited) return;
-        this.writeHiddenFields(paymentMethod);
-        if (this.isExited) return;
-        this.sendMessageToParent("loaded");
-      } else {
-        this.log("Conditions not met to modify the embedded page", "⚠️");
-        this.exit();
-      }
+      this.initializeEmbeddedFirstPage();
     } else {
       this.log("Page is not embedded. Watching tokens", "🟢");
       this.clearStorage();
       this.watchTokens();
     }
+  }
+
+  private initializeEmbeddedFirstPage() {
+    const paymentMethod =
+      this.options?.test && this.options?.testMethod
+        ? this.options?.testMethod
+        : this.detectPaymentMethod();
+    this.log("Detected payment method", "💳", paymentMethod);
+    // Must run before the required fields check: selecting the card payment
+    // type can reveal a mandatory card holder name that EN does not prefill
+    if (cardMethods.includes(paymentMethod)) {
+      this.restoreCardHolderName();
+    }
+    if (
+      ((digitalWalletMethods.includes(paymentMethod) &&
+        this.options?.digitalWallets) ||
+        cardMethods.includes(paymentMethod)) &&
+      this.hasRequiredFields() &&
+      (this.isChained || this.options?.chain === false)
+    ) {
+      this.log("Conditions met to hide the donation form and add a banner", "🟢");
+      this.ENgrid.setBodyData("embedded", "true");
+      this.hideAll();
+      this.addCustomBanner(paymentMethod);
+      if (this.isExited) return;
+      this.writeHiddenFields(paymentMethod);
+      if (this.isExited) return;
+      this.sendMessageToParent("loaded");
+    } else {
+      this.log("Conditions not met to modify the embedded page", "⚠️");
+      this.exit();
+    }
+  }
+
+  private applySupporterPrefill(value: unknown): boolean {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return false;
+    }
+    const values = value as Record<string, unknown>;
+    unchainedPrefillFields.forEach((name) => {
+      const fieldValue = values[name];
+      if (typeof fieldValue === "string") {
+        this.ENgrid.setFieldValue(name, fieldValue);
+      }
+    });
+    return true;
+  }
+
+  private waitForSupporterPrefill() {
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.source !== window.parent ||
+        !event.data ||
+        event.data.sender !== "regive" ||
+        event.data.action !== "prefill"
+      ) {
+        return;
+      }
+      if (!this.applySupporterPrefill(event.data.value)) return;
+
+      window.clearTimeout(timeout);
+      window.removeEventListener("message", onMessage);
+      this.log("Applied supporter details from the host page", "📩");
+      this.initializeEmbeddedFirstPage();
+    };
+
+    window.addEventListener("message", onMessage);
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener("message", onMessage);
+      this.log(
+        "chain=false: no supporter details received from host page",
+        "⚠️"
+      );
+      this.exit();
+    }, unchainedPrefillTimeout);
+    this.sendMessageToParent("ready");
   }
 
   private handleThankYouPage() {
@@ -1145,6 +1207,7 @@ export class Regive {
         regiveTag.getAttribute("lightbox")
       );
       const optionsStr = this.getRegiveTagOptions(regiveTag);
+      const useSessionChain = regiveTag.getAttribute("chain") !== "false";
 
       // Create iframe element
       const iframe = document.createElement("iframe");
@@ -1167,14 +1230,15 @@ export class Regive {
         iframeSrc = iframeSrc.replace(fallbackPagePathRegex, "/page/$1/$2/1");
       }
 
-      // Add chain parameter if not already present
+      // Add chain parameter unless this tag uses host-page prefill
       if (
+        useSessionChain &&
         !/[?&]chain($|&)/.test(iframeSrc) &&
         !/^chain($|&)/.test(optionsStr)
       ) {
         iframeSrc = this.appendToUrl(iframeSrc, "chain");
         this.log("Added chain parameter", "ℹ️");
-      } else {
+      } else if (useSessionChain) {
         this.log(
           "IFrame Source already has chain parameter, skipping addition",
           "ℹ️"
@@ -1459,6 +1523,7 @@ export class Regive {
         if (
           camelCaseKey === "test" ||
           camelCaseKey === "confetti" ||
+          camelCaseKey === "chain" ||
           camelCaseKey === "digitalWallets" ||
           camelCaseKey === "lightbox" ||
           camelCaseKey === "lightboxAnimate"
@@ -1746,6 +1811,9 @@ export class Regive {
       // can drive its lightbox
       const lightbox = this.lightboxes.get(iframeContainer);
       switch (data.action) {
+        case "ready":
+          // The host page's own integration responds with supporter prefill.
+          break;
         case "enabled":
           this.ENgrid.setBodyData("enabled", "true");
           lightbox?.markEnabled();

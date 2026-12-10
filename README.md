@@ -129,6 +129,7 @@ By default, there are no theme rules applied, and the component will use the the
 | `confetti`               | Enable/disable confetti or set custom colors                       | `confetti="#FF0000,#00FF00,#0000FF"`                                  | `"default"`                    |
 | `test`                   | Enable test mode without actual form submission                    | `test="true"`                                                         | `false`                        |
 | `digital-wallets`        | Enable digital wallet payment methods                              | `digital-wallets="true"`                                              | `false`                        |
+| `chain`                  | Set to `false` to receive supporter details from the host page instead of EN's chained session (see [Unchained Supporter Prefill](#unchained-supporter-prefill)) | `chain="false"` | `true` |
 | `lightbox`               | Show regive in a modal dialog that opens once the banner is ready (see [Lightbox Option](#lightbox-option)) | `lightbox="true"`                                                     | `false`                        |
 | `lightbox-width`         | Width of the lightbox dialog: any CSS width. Always capped at 90% of the screen; an invalid value falls back to the default | `lightbox-width="600px"`                                              | `450px`                        |
 | `lightbox-animate`       | Animate the lightbox in and out with the theme's CSS keyframes (see [Lightbox Animations](#lightbox-animations)). Only has an effect together with `lightbox="true"` | `lightbox-animate="true"`                                             | `false`                        |
@@ -147,6 +148,73 @@ By default, there are no theme rules applied, and the component will use the the
 **Note:** When `hide-for-frequency` hides the banner, regive also clears its stored payment tokens. This assumes one `<regive>` tag per page: with several tags, the skipped tag's cleanup would prevent the remaining tags from rendering (their iframes would find no tokens and exit).
 
 **Note:** If the donation page has a card holder name field (`supporter.creditCardHolderName`), regive remembers the name from the first gift and fills it back in for the additional gift, because Engaging Networks does not prefill it. Pages without that field are unaffected, and no attribute is needed.
+
+#### Unchained Supporter Prefill
+
+By default, Regive loads its embedded donation form with `?chain`, allowing Engaging Networks to restore the supporter's details from the session. Set `chain="false"` when other forms on the thank-you page might overwrite that session:
+
+```html
+<regive amount="5,10" chain="false"></regive>
+```
+
+In this mode Regive does not add `chain` to the iframe URL. Instead, the host page must supply the supporter details with `postMessage`. Regive does not retrieve these details from EN itself; the host integration should read them early, before another form can replace them.
+
+The embedded form sends this message when it is ready to receive the details:
+
+```js
+{ sender: "regive", action: "ready" }
+```
+
+The host page responds to that iframe with:
+
+```js
+{
+  sender: "regive",
+  action: "prefill",
+  value: {
+    "supporter.firstName": "Ada",
+    "supporter.lastName": "Lovelace",
+    "supporter.emailAddress": "ada@example.org",
+    "supporter.address1": "12 Analytical Way",
+    "supporter.address2": "Flat 2",
+    "supporter.city": "London",
+    "supporter.region": "London",
+    "supporter.postcode": "N1 9GU",
+    "supporter.country": "GB",
+    "supporter.phoneNumber2": "+44 20 7946 0018"
+  }
+}
+```
+
+For example, the host can listen for `ready` and answer using supporter data it has already read from `/pagedata`:
+
+```js
+window.addEventListener("message", (event) => {
+  const isRegiveIframe = Array.from(
+    document.querySelectorAll("iframe.regive-iframe")
+  ).some((iframe) => iframe.contentWindow === event.source);
+
+  if (
+    !event.source ||
+    !isRegiveIframe ||
+    event.data?.sender !== "regive" ||
+    event.data?.action !== "ready"
+  ) {
+    return;
+  }
+
+  event.source.postMessage(
+    {
+      sender: "regive",
+      action: "prefill",
+      value: supporterDetails,
+    },
+    event.origin
+  );
+});
+```
+
+Only messages from the Regive iframe's parent window are accepted, and only the ten `supporter.*` fields shown above are filled. All other fields are ignored. After prefill, Regive runs its normal payment-method and required-field checks. If the details are incomplete, or no valid prefill arrives within 10 seconds, Regive exits without rendering the banner. With debug logging enabled, a timeout logs `chain=false: no supporter details received from host page`.
 
 #### Base Page Option
 
@@ -610,7 +678,7 @@ Harness settings are separate from the tag's attributes. They live in URL parame
 | `currency` | `USD`            | Selects `transaction.paycurrency`, which sets the currency symbol on the buttons             |
 | `captcha`  | `0`              | Renders a mock reCAPTCHA, with a button that fires the callback Regive wraps                 |
 | `wallets`  | `0`              | Renders a mock `#en__digitalWallet` block and a Stripe `paymentRequest` stub                  |
-| `prefill`  | `1`              | Fills the mandatory supporter fields in the chained iframe, standing in for session prefill   |
+| `prefill`  | `1`              | Fills mandatory supporter fields in the embedded iframe, standing in for EN session prefill or the host page's `chain="false"` response |
 | `fail`     | `0`              | Fakes a failed Engaging Networks submission, so you can watch Regive exit                    |
 
 ### Testing theme rules
